@@ -847,13 +847,14 @@ public sealed class ProfileService : IProfileService
             var group = isPreview ? "bedrock-server-preview" : "bedrock-server";
             var type = isPreview ? "preview" : "release";
             var zipPath = Path.Combine(profilesPath, id, filename);
+            var releaseTime = await GetBedrockReleaseTimeAsync(downloadUrl, cancellationToken);
 
             results.Add(new ProfileDto(
                 id,
                 group,
                 type,
                 version,
-                DateTimeOffset.UtcNow.ToString("O"),
+                releaseTime,
                 downloadUrl,
                 filename,
                 File.Exists(zipPath),
@@ -862,6 +863,24 @@ public sealed class ProfileService : IProfileService
 
         _logger.LogInformation("Fetched {Count} Bedrock profiles from Minecraft Services API", results.Count);
         return results;
+    }
+
+    private async Task<string> GetBedrockReleaseTimeAsync(string downloadUrl, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Head, downloadUrl);
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode && response.Content.Headers.LastModified.HasValue)
+            {
+                return response.Content.Headers.LastModified.Value.ToString("O");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to fetch Last-Modified for Bedrock profile {Url}", downloadUrl);
+        }
+        return DateTimeOffset.UtcNow.ToString("O");
     }
 
     private async Task<IReadOnlyList<ProfileDto>> GetVanillaProfilesAsync(CancellationToken cancellationToken)
