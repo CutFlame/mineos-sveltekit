@@ -13,7 +13,7 @@
 	let groupFilter = $state('all');
 	let statusFilter = $state<'all' | 'downloaded' | 'missing'>('all');
 	let typeFilter = $state<'all' | 'release' | 'prerelease' | 'buildtools'>('all');
-	let sortOption = $state<'name' | 'group' | 'version'>('name');
+	let sortOption = $state<'date' | 'name' | 'group' | 'version'>('date');
 	let currentPage = $state(1);
 	let pageSize = $state(8);
 
@@ -91,8 +91,13 @@
 					return a.group.localeCompare(b.group);
 				case 'version':
 					return a.version.localeCompare(b.version);
-				default:
+				case 'name':
 					return a.id.localeCompare(b.id);
+				default: {
+					const ta = Date.parse(a.releaseTime) || 0;
+					const tb = Date.parse(b.releaseTime) || 0;
+					return tb - ta;
+				}
 			}
 		});
 	});
@@ -422,6 +427,7 @@
 					<label>
 						<span>Sort</span>
 						<select bind:value={sortOption}>
+							<option value="date">Newest first</option>
 							<option value="name">Name</option>
 							<option value="group">Group</option>
 							<option value="version">Version</option>
