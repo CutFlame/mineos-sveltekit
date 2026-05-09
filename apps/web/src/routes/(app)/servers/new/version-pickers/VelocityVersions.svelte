@@ -12,11 +12,14 @@
 	let selectedProfile = $state<Profile | null>(null);
 
 	let search = $state('');
+	let showSnapshots = $state(false);
 	let page = $state(0);
 	const perPage = 20;
 
 	const filtered = $derived.by(() => {
-		let result = profiles.filter((p) => p.group === 'velocity');
+		let result = profiles.filter(
+			(p) => p.group === 'velocity' && (showSnapshots || p.type === 'release')
+		);
 		if (search.trim()) {
 			result = result.filter((p) =>
 				p.version.toLowerCase().includes(search.trim().toLowerCase())
@@ -30,6 +33,7 @@
 
 	$effect(() => {
 		search;
+		showSnapshots;
 		page = 0;
 	});
 </script>
@@ -37,6 +41,10 @@
 <div class="version-picker">
 	<div class="controls">
 		<input type="text" placeholder="Search versions..." bind:value={search} class="search" />
+		<label class="toggle">
+			<input type="checkbox" bind:checked={showSnapshots} />
+			Show snapshots
+		</label>
 	</div>
 
 	<div class="version-list">
@@ -52,6 +60,9 @@
 			>
 				<span class="version-name">{profile.version}</span>
 				<span class="version-meta">
+					{#if profile.type === 'snapshot'}
+						<StatusBadge variant="warning" size="sm">Snapshot</StatusBadge>
+					{/if}
 					{#if profile.downloaded}
 						<StatusBadge variant="success" size="sm">Ready</StatusBadge>
 					{:else}
@@ -64,6 +75,12 @@
 			<div class="empty">No Velocity versions available</div>
 		{/if}
 	</div>
+
+	{#if selectedProfile?.type === 'snapshot'}
+		<div class="snapshot-warning">
+			Snapshot builds are experimental and not recommended for production. Use only for testing.
+		</div>
+	{/if}
 
 	{#if totalPages > 1}
 		<div class="pagination">
@@ -109,6 +126,26 @@
 		background: var(--input-bg, #1f2937);
 		color: inherit;
 		font-size: 0.85rem;
+	}
+
+	.toggle {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.8rem;
+		color: var(--text-secondary, #9ca3af);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.snapshot-warning {
+		padding: 0.6rem 0.85rem;
+		border: 1px solid rgba(245, 158, 11, 0.45);
+		background: rgba(245, 158, 11, 0.1);
+		border-radius: 0.375rem;
+		color: var(--text-primary, #f9fafb);
+		font-size: 0.8rem;
+		line-height: 1.35;
 	}
 
 	.version-list {

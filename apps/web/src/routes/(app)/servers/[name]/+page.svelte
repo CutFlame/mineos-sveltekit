@@ -76,6 +76,19 @@
 		if (data.server) detectServerType(data.server);
 	});
 
+	const profileChannel = $derived.by<'release' | 'snapshot' | 'preview' | null>(() => {
+		const id = (data.server?.config?.minecraft?.profile ?? '').trim();
+		if (!id) return null;
+		if (id.startsWith('bedrock-server-preview-')) return 'preview';
+		if (id.startsWith('bedrock-server-')) return 'release';
+		const dashIdx = id.indexOf('-');
+		if (dashIdx < 0) return null;
+		const tail = id.substring(dashIdx + 1);
+		if (/^\d{2}w\d{2}[a-z]$/i.test(tail)) return 'snapshot';
+		if (tail.includes('-')) return 'snapshot';
+		return 'release';
+	});
+
 	let terminalContainer: HTMLDivElement;
 	let terminal: TerminalType | null = $state(null);
 	let fitAddon: FitAddonType | null = null;
@@ -524,7 +537,14 @@
 					</div>
 					<div class="info-row">
 						<span class="label">Profile</span>
-						<span class="value">{data.server.config.minecraft.profile || 'N/A'}</span>
+						<span class="value">
+							{data.server.config.minecraft.profile || 'N/A'}
+							{#if profileChannel === 'snapshot'}
+								<span class="profile-channel snapshot">Snapshot</span>
+							{:else if profileChannel === 'preview'}
+								<span class="profile-channel preview">Preview</span>
+							{/if}
+						</span>
 					</div>
 				</div>
 			</div>
@@ -752,6 +772,26 @@
 		color: #eef0f8;
 		font-weight: 500;
 		text-align: right;
+	}
+
+	.profile-channel {
+		display: inline-block;
+		margin-left: 6px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		font-size: 11px;
+		font-weight: 600;
+		vertical-align: middle;
+	}
+
+	.profile-channel.snapshot {
+		background: rgba(245, 158, 11, 0.2);
+		color: #fcd34d;
+	}
+
+	.profile-channel.preview {
+		background: rgba(59, 130, 246, 0.2);
+		color: #93c5fd;
 	}
 
 	.status-value {

@@ -19,11 +19,14 @@ public sealed class ProfileService : IProfileService
     private const string BuildToolsUrl =
         "https://hub.spigotmc.org/jenkins/job/BuildTools/lastSuccessfulBuild/artifact/target/BuildTools.jar";
     private const string RestartFlagFile = ".mineos-restart-required";
-    private const string PaperProjectUrl = "https://api.papermc.io/v2/projects/paper";
-    private const string VelocityProjectUrl = "https://api.papermc.io/v2/projects/velocity";
+    private const string PaperProjectUrl = "https://fill.papermc.io/v3/projects/paper";
+    private const string VelocityProjectUrl = "https://fill.papermc.io/v3/projects/velocity";
     private const string MojangVersionManifestUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     private const int PaperVersionLimit = 20;
+    private const int PaperSnapshotLimit = 10;
     private const int VelocityVersionLimit = 10;
+    private const int VelocitySnapshotLimit = 10;
+    private const int VanillaSnapshotLimit = 30;
     private static readonly TimeSpan PaperCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly SemaphoreSlim PaperCacheLock = new(1, 1);
     private static DateTimeOffset? _paperLastFetch;
@@ -913,11 +916,14 @@ public sealed class ProfileService : IProfileService
                 return Array.Empty<ProfileDto>();
             }
 
-            var versions = new List<MojangVersionInfo>();
+            var releases = new List<MojangVersionInfo>();
+            var snapshots = new List<MojangVersionInfo>();
             foreach (var element in versionsElement.EnumerateArray())
             {
                 var type = element.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
-                if (!string.Equals(type, "release", StringComparison.OrdinalIgnoreCase))
+                var isRelease = string.Equals(type, "release", StringComparison.OrdinalIgnoreCase);
+                var isSnapshot = string.Equals(type, "snapshot", StringComparison.OrdinalIgnoreCase);
+                if (!isRelease && !isSnapshot)
                 {
                     continue;
                 }
@@ -934,15 +940,28 @@ public sealed class ProfileService : IProfileService
                 }
 
                 var parsedTime = TryParseReleaseTime(releaseTime);
-                versions.Add(new MojangVersionInfo(
+                var info = new MojangVersionInfo(
                     id,
                     url,
                     releaseTime ?? DateTimeOffset.UtcNow.ToString("O"),
-                    parsedTime));
+                    parsedTime,
+                    isRelease ? "release" : "snapshot");
+
+                if (isRelease)
+                {
+                    releases.Add(info);
+                }
+                else
+                {
+                    snapshots.Add(info);
+                }
             }
 
-            var ordered = versions
+            var ordered = releases
                 .OrderByDescending(v => v.ReleaseTimeParsed ?? DateTimeOffset.MinValue)
+                .Concat(snapshots
+                    .OrderByDescending(v => v.ReleaseTimeParsed ?? DateTimeOffset.MinValue)
+                    .Take(VanillaSnapshotLimit))
                 .ToList();
 
             var results = new List<ProfileDto>();
@@ -972,7 +991,7 @@ public sealed class ProfileService : IProfileService
                     results.Add(new ProfileDto(
                         $"vanilla-{version.Id}",
                         "vanilla",
-                        "release",
+                        version.Type,
                         version.Id,
                         version.ReleaseTime,
                         serverUrl,
@@ -1038,69 +1057,46 @@ public sealed class ProfileService : IProfileService
     {
         try
         {
-            var json = await _httpClient.GetStringAsync(PaperProjectUrl, cancellationToken);
-            using var doc = JsonDocument.Parse(json);
-
-            if (!doc.RootElement.TryGetProperty("versions", out var versionsElement) ||
-                versionsElement.ValueKind != JsonValueKind.Array)
+            var versions = await FetchV3VersionListAsync(PaperProjectUrl, cancellationToken);
+            if (versions.Count == 0)
             {
                 return Array.Empty<ProfileDto>();
             }
 
-            var versions = new List<(string Raw, Version Parsed)>();
-            foreach (var element in versionsElement.EnumerateArray())
-            {
-                var versionText = element.GetString();
-                if (string.IsNullOrWhiteSpace(versionText))
-                {
-                    continue;
-                }
-
-                if (!IsStablePaperVersion(versionText))
-                {
-                    continue;
-                }
-
-                if (Version.TryParse(versionText, out var parsed))
-                {
-                    versions.Add((versionText, parsed));
-                }
-            }
-
-            var recentVersions = versions
+            var recentReleases = versions
+                .Where(v => !v.IsSnapshot)
                 .OrderByDescending(v => v.Parsed)
-                .Take(PaperVersionLimit)
-                .Select(v => v.Raw)
-                .ToList();
+                .Take(PaperVersionLimit);
+            var recentSnapshots = versions
+                .Where(v => v.IsSnapshot)
+                .OrderByDescending(v => v.Parsed)
+                .Take(PaperSnapshotLimit);
 
             var results = new List<ProfileDto>();
-            foreach (var version in recentVersions)
+            foreach (var version in recentReleases.Concat(recentSnapshots))
             {
                 try
                 {
-                    var build = await GetLatestPaperBuildAsync(version, cancellationToken);
+                    var build = await GetLatestV3BuildAsync(PaperProjectUrl, version.Raw, cancellationToken);
                     if (build == null)
                     {
                         continue;
                     }
 
-                    var url =
-                        $"https://api.papermc.io/v2/projects/paper/versions/{version}/builds/{build.Build}/downloads/{build.FileName}";
-
                     results.Add(new ProfileDto(
-                        $"paper-{version}",
+                        $"paper-{version.Raw}",
                         "paper",
-                        "release",
-                        version,
+                        version.IsSnapshot ? "snapshot" : "release",
+                        version.Raw,
                         build.Time,
-                        url,
+                        build.DownloadUrl,
                         build.FileName,
                         false,
                         null));
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to load Paper build for {Version}", version);
+                    _logger.LogWarning(ex, "Failed to load Paper build for {Version}", version.Raw);
                 }
             }
 
@@ -1113,51 +1109,72 @@ public sealed class ProfileService : IProfileService
         }
     }
 
-    private async Task<PaperBuildInfo?> GetLatestPaperBuildAsync(string version, CancellationToken cancellationToken)
+    private async Task<List<(string Raw, Version Parsed, bool IsSnapshot)>> FetchV3VersionListAsync(
+        string projectUrl,
+        CancellationToken cancellationToken)
     {
-        var versionUrl = $"{PaperProjectUrl}/versions/{version}";
-        var json = await _httpClient.GetStringAsync(versionUrl, cancellationToken);
+        var json = await _httpClient.GetStringAsync(projectUrl, cancellationToken);
         using var doc = JsonDocument.Parse(json);
 
-        if (!doc.RootElement.TryGetProperty("builds", out var buildsElement) ||
-            buildsElement.ValueKind != JsonValueKind.Array)
+        var versions = new List<(string Raw, Version Parsed, bool IsSnapshot)>();
+        if (!doc.RootElement.TryGetProperty("versions", out var versionsElement) ||
+            versionsElement.ValueKind != JsonValueKind.Object)
+        {
+            return versions;
+        }
+
+        foreach (var minor in versionsElement.EnumerateObject())
+        {
+            if (minor.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var item in minor.Value.EnumerateArray())
+            {
+                var versionText = item.GetString();
+                if (string.IsNullOrWhiteSpace(versionText))
+                {
+                    continue;
+                }
+
+                var dashIdx = versionText.IndexOf('-');
+                var corePart = dashIdx >= 0 ? versionText[..dashIdx] : versionText;
+                if (Version.TryParse(corePart, out var parsed))
+                {
+                    versions.Add((versionText, parsed, dashIdx >= 0));
+                }
+            }
+        }
+
+        return versions;
+    }
+
+    private async Task<V3BuildInfo?> GetLatestV3BuildAsync(string projectUrl, string version, CancellationToken cancellationToken)
+    {
+        var url = $"{projectUrl}/versions/{Uri.EscapeDataString(version)}/builds/latest";
+        var json = await _httpClient.GetStringAsync(url, cancellationToken);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        if (!root.TryGetProperty("downloads", out var downloads) ||
+            !downloads.TryGetProperty("server:default", out var serverDownload))
         {
             return null;
         }
 
-        var builds = buildsElement
-            .EnumerateArray()
-            .Select(element => element.GetInt32())
-            .ToList();
-
-        if (builds.Count == 0)
+        var fileName = serverDownload.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+        var downloadUrl = serverDownload.TryGetProperty("url", out var urlElement) ? urlElement.GetString() : null;
+        if (string.IsNullOrWhiteSpace(fileName) || string.IsNullOrWhiteSpace(downloadUrl))
         {
             return null;
         }
 
-        var latestBuild = builds[^1];
-        var buildUrl = $"{versionUrl}/builds/{latestBuild}";
-        var buildJson = await _httpClient.GetStringAsync(buildUrl, cancellationToken);
-        using var buildDoc = JsonDocument.Parse(buildJson);
-
-        var time = buildDoc.RootElement.TryGetProperty("time", out var timeElement)
+        var time = root.TryGetProperty("time", out var timeElement)
             ? timeElement.GetString() ?? DateTimeOffset.UtcNow.ToString("O")
             : DateTimeOffset.UtcNow.ToString("O");
 
-        string fileName = $"paper-{version}-{latestBuild}.jar";
-        if (buildDoc.RootElement.TryGetProperty("downloads", out var downloadsElement) &&
-            downloadsElement.TryGetProperty("application", out var appElement) &&
-            appElement.TryGetProperty("name", out var nameElement))
-        {
-            fileName = nameElement.GetString() ?? fileName;
-        }
-
-        return new PaperBuildInfo(latestBuild, time, fileName);
-    }
-
-    private static bool IsStablePaperVersion(string version)
-    {
-        return !version.Contains('-', StringComparison.OrdinalIgnoreCase);
+        return new V3BuildInfo(time, fileName, downloadUrl);
     }
 
     private async Task<IReadOnlyList<ProfileDto>> GetVelocityProfilesAsync(CancellationToken cancellationToken)
@@ -1203,69 +1220,46 @@ public sealed class ProfileService : IProfileService
     {
         try
         {
-            var json = await _httpClient.GetStringAsync(VelocityProjectUrl, cancellationToken);
-            using var doc = JsonDocument.Parse(json);
-
-            if (!doc.RootElement.TryGetProperty("versions", out var versionsElement) ||
-                versionsElement.ValueKind != JsonValueKind.Array)
+            var versions = await FetchV3VersionListAsync(VelocityProjectUrl, cancellationToken);
+            if (versions.Count == 0)
             {
                 return Array.Empty<ProfileDto>();
             }
 
-            var versions = new List<(string Raw, Version Parsed)>();
-            foreach (var element in versionsElement.EnumerateArray())
-            {
-                var versionText = element.GetString();
-                if (string.IsNullOrWhiteSpace(versionText))
-                {
-                    continue;
-                }
-
-                if (!IsStableVelocityVersion(versionText))
-                {
-                    continue;
-                }
-
-                if (Version.TryParse(versionText, out var parsed))
-                {
-                    versions.Add((versionText, parsed));
-                }
-            }
-
-            var recentVersions = versions
+            var recentReleases = versions
+                .Where(v => !v.IsSnapshot)
                 .OrderByDescending(v => v.Parsed)
-                .Take(VelocityVersionLimit)
-                .Select(v => v.Raw)
-                .ToList();
+                .Take(VelocityVersionLimit);
+            var recentSnapshots = versions
+                .Where(v => v.IsSnapshot)
+                .OrderByDescending(v => v.Parsed)
+                .Take(VelocitySnapshotLimit);
 
             var results = new List<ProfileDto>();
-            foreach (var version in recentVersions)
+            foreach (var version in recentReleases.Concat(recentSnapshots))
             {
                 try
                 {
-                    var build = await GetLatestVelocityBuildAsync(version, cancellationToken);
+                    var build = await GetLatestV3BuildAsync(VelocityProjectUrl, version.Raw, cancellationToken);
                     if (build == null)
                     {
                         continue;
                     }
 
-                    var url =
-                        $"{VelocityProjectUrl}/versions/{version}/builds/{build.Build}/downloads/{build.FileName}";
-
                     results.Add(new ProfileDto(
-                        $"velocity-{version}",
+                        $"velocity-{version.Raw}",
                         "velocity",
-                        "release",
-                        version,
+                        version.IsSnapshot ? "snapshot" : "release",
+                        version.Raw,
                         build.Time,
-                        url,
+                        build.DownloadUrl,
                         build.FileName,
                         false,
                         null));
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to load Velocity build for {Version}", version);
+                    _logger.LogWarning(ex, "Failed to load Velocity build for {Version}", version.Raw);
                 }
             }
 
@@ -1276,53 +1270,6 @@ public sealed class ProfileService : IProfileService
             _logger.LogWarning(ex, "Failed to fetch Velocity profiles");
             return Array.Empty<ProfileDto>();
         }
-    }
-
-    private async Task<PaperBuildInfo?> GetLatestVelocityBuildAsync(string version, CancellationToken cancellationToken)
-    {
-        var versionUrl = $"{VelocityProjectUrl}/versions/{version}";
-        var json = await _httpClient.GetStringAsync(versionUrl, cancellationToken);
-        using var doc = JsonDocument.Parse(json);
-
-        if (!doc.RootElement.TryGetProperty("builds", out var buildsElement) ||
-            buildsElement.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        var builds = buildsElement
-            .EnumerateArray()
-            .Select(element => element.GetInt32())
-            .ToList();
-
-        if (builds.Count == 0)
-        {
-            return null;
-        }
-
-        var latestBuild = builds[^1];
-        var buildUrl = $"{versionUrl}/builds/{latestBuild}";
-        var buildJson = await _httpClient.GetStringAsync(buildUrl, cancellationToken);
-        using var buildDoc = JsonDocument.Parse(buildJson);
-
-        var time = buildDoc.RootElement.TryGetProperty("time", out var timeElement)
-            ? timeElement.GetString() ?? DateTimeOffset.UtcNow.ToString("O")
-            : DateTimeOffset.UtcNow.ToString("O");
-
-        string fileName = $"velocity-{version}-{latestBuild}.jar";
-        if (buildDoc.RootElement.TryGetProperty("downloads", out var downloadsElement) &&
-            downloadsElement.TryGetProperty("application", out var appElement) &&
-            appElement.TryGetProperty("name", out var nameElement))
-        {
-            fileName = nameElement.GetString() ?? fileName;
-        }
-
-        return new PaperBuildInfo(latestBuild, time, fileName);
-    }
-
-    private static bool IsStableVelocityVersion(string version)
-    {
-        return !version.Contains('-', StringComparison.OrdinalIgnoreCase);
     }
 
     private static Version? TryParseVersion(string? version)
@@ -1527,8 +1474,8 @@ public sealed class ProfileService : IProfileService
         }
     }
 
-    private record MojangVersionInfo(string Id, string Url, string ReleaseTime, DateTimeOffset? ReleaseTimeParsed);
-    private record PaperBuildInfo(int Build, string Time, string FileName);
+    private record MojangVersionInfo(string Id, string Url, string ReleaseTime, DateTimeOffset? ReleaseTimeParsed, string Type);
+    private record V3BuildInfo(string Time, string FileName, string DownloadUrl);
 
     private async Task MarkRestartRequiredAsync(string serverPath, CancellationToken cancellationToken)
     {

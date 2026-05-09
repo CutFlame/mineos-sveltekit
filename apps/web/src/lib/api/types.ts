@@ -22,10 +22,12 @@ export type ServerSummary = {
 	needsRestart: boolean;
 };
 
+export type ProfileType = 'release' | 'snapshot' | 'preview' | 'buildtools';
+
 export type Profile = {
 	id: string;
 	group: string;
-	type: string;
+	type: ProfileType;
 	version: string;
 	releaseTime: string;
 	url: string;

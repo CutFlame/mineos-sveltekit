@@ -12,6 +12,7 @@
 	let searchQuery = $state('');
 	let groupFilter = $state('all');
 	let statusFilter = $state<'all' | 'downloaded' | 'missing'>('all');
+	let typeFilter = $state<'all' | 'release' | 'prerelease' | 'buildtools'>('all');
 	let sortOption = $state<'name' | 'group' | 'version'>('name');
 	let currentPage = $state(1);
 	let pageSize = $state(8);
@@ -70,6 +71,16 @@
 
 			if (statusFilter === 'downloaded' && !profile.downloaded) return false;
 			if (statusFilter === 'missing' && profile.downloaded) return false;
+
+			if (typeFilter === 'release' && profile.type !== 'release') return false;
+			if (
+				typeFilter === 'prerelease' &&
+				profile.type !== 'snapshot' &&
+				profile.type !== 'preview'
+			) {
+				return false;
+			}
+			if (typeFilter === 'buildtools' && profile.type !== 'buildtools') return false;
 
 			return true;
 		});
@@ -319,6 +330,7 @@
 		searchQuery;
 		groupFilter;
 		statusFilter;
+		typeFilter;
 		sortOption;
 		pageSize;
 		currentPage = 1;
@@ -399,6 +411,15 @@
 				</div>
 				<div class="select-row">
 					<label>
+						<span>Type</span>
+						<select bind:value={typeFilter}>
+							<option value="all">All</option>
+							<option value="release">Release</option>
+							<option value="prerelease">Pre-release</option>
+							<option value="buildtools">BuildTools</option>
+						</select>
+					</label>
+					<label>
 						<span>Sort</span>
 						<select bind:value={sortOption}>
 							<option value="name">Name</option>
@@ -472,9 +493,16 @@
 								<h3>{profile.id}</h3>
 								<p class="meta">{profile.group} {profile.version}</p>
 							</div>
-							<span class="badge" class:badge-ready={profile.downloaded}>
-								{profile.downloaded ? 'Ready' : 'Not downloaded'}
-							</span>
+							<div class="badge-stack">
+								{#if profile.type === 'snapshot'}
+									<span class="badge badge-snapshot">Snapshot</span>
+								{:else if profile.type === 'preview'}
+									<span class="badge badge-preview">Preview</span>
+								{/if}
+								<span class="badge" class:badge-ready={profile.downloaded}>
+									{profile.downloaded ? 'Ready' : 'Not downloaded'}
+								</span>
+							</div>
 						</div>
 						{#if profile.filename}
 							<p class="file">{profile.filename}</p>
@@ -1024,6 +1052,23 @@
 	.badge-ready {
 		background: rgba(106, 176, 76, 0.2);
 		color: #b7f5a2;
+	}
+
+	.badge-snapshot {
+		background: rgba(245, 158, 11, 0.2);
+		color: #fcd34d;
+	}
+
+	.badge-preview {
+		background: rgba(59, 130, 246, 0.2);
+		color: #93c5fd;
+	}
+
+	.badge-stack {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 4px;
 	}
 
 	.card-actions {

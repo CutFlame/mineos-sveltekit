@@ -37,7 +37,7 @@
 			}
 		});
 		if (!showSnapshots) {
-			result = result.filter((p) => p.type === 'release' || p.type === 'latest');
+			result = result.filter((p) => p.type === 'release');
 		}
 		if (search.trim()) {
 			result = result.filter((p) =>
@@ -61,7 +61,7 @@
 <div class="version-picker">
 	<div class="controls">
 		<input type="text" placeholder="Search versions..." bind:value={search} class="search" />
-		{#if implementation === 'vanilla'}
+		{#if implementation === 'vanilla' || implementation === 'paper'}
 			<label class="toggle">
 				<input type="checkbox" bind:checked={showSnapshots} />
 				Show snapshots
@@ -82,6 +82,9 @@
 			>
 				<span class="version-name">{profile.version}</span>
 				<span class="version-meta">
+					{#if profile.type === 'snapshot'}
+						<StatusBadge variant="warning" size="sm">Snapshot</StatusBadge>
+					{/if}
 					{#if profile.downloaded}
 						<StatusBadge variant="success" size="sm">Ready</StatusBadge>
 					{:else}
@@ -94,6 +97,12 @@
 			<div class="empty">No versions found</div>
 		{/if}
 	</div>
+
+	{#if selectedProfile?.type === 'snapshot'}
+		<div class="snapshot-warning">
+			Snapshot builds are experimental. World format may change between versions and most plugins/mods won't load. Use only for testing.
+		</div>
+	{/if}
 
 	{#if totalPages > 1}
 		<div class="pagination">
@@ -186,6 +195,16 @@
 		padding: 2rem;
 		text-align: center;
 		color: var(--text-secondary, #9ca3af);
+	}
+
+	.snapshot-warning {
+		padding: 0.6rem 0.85rem;
+		border: 1px solid rgba(245, 158, 11, 0.45);
+		background: rgba(245, 158, 11, 0.1);
+		border-radius: 0.375rem;
+		color: var(--text-primary, #f9fafb);
+		font-size: 0.8rem;
+		line-height: 1.35;
 	}
 
 	.pagination {
