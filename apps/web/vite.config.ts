@@ -72,10 +72,21 @@ function wsProxyPlugin(): Plugin {
 								clientWs.send(data, { binary: isBinary });
 							}
 						});
-						clientWs.on('close', (code, reason) => upstream.close(code, reason));
-						upstream.on('close', (code, reason) => clientWs.close(code, reason));
-						clientWs.on('error', () => upstream.close());
-						upstream.on('error', () => clientWs.close());
+						// ws throws TypeError on invalid close codes (e.g. 0). Don't
+						// let a flaky disconnect take down the whole Vite process.
+						const safeClose = (sock: WebSocket, code?: number, reason?: Buffer) => {
+							try {
+								if (typeof code === 'number' && code >= 1000 && code <= 4999) {
+									sock.close(code, reason);
+								} else {
+									sock.close();
+								}
+							} catch { /* already closed or invalid state */ }
+						};
+						clientWs.on('close', (code, reason) => safeClose(upstream, code, reason));
+						upstream.on('close', (code, reason) => safeClose(clientWs, code, reason));
+						clientWs.on('error', () => safeClose(upstream));
+						upstream.on('error', () => safeClose(clientWs));
 					});
 				});
 
