@@ -33,8 +33,10 @@ public partial class ProcessManager : IProcessManager
 
         if (!Directory.Exists(PROC_PATH))
         {
-            _logger.LogWarning("/proc filesystem not found - process discovery disabled");
-            return servers;
+            // macOS / *BSD have no /proc. Shell out to `ps` to enumerate
+            // processes and apply the same regexes we'd run against
+            // /proc/<pid>/cmdline.
+            return GetServerProcessesViaPs();
         }
 
         var pids = Directory.GetDirectories(PROC_PATH)
@@ -119,6 +121,70 @@ public partial class ProcessManager : IProcessManager
     {
         var processes = GetServerProcesses();
         return processes.TryGetValue(serverName, out var info) ? info : null;
+    }
+
+    private Dictionary<string, ServerProcessInfo> GetServerProcessesViaPs()
+    {
+        var servers = new Dictionary<string, ServerProcessInfo>();
+        try
+        {
+            // -A all processes, -ww disable truncation, -o pid=,command= machine-friendly
+            var psi = new ProcessStartInfo("ps", "-Aww -o pid=,command=")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null)
+            {
+                return servers;
+            }
+            var output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit();
+
+            foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var trimmed = line.TrimStart();
+                var spaceIdx = trimmed.IndexOf(' ');
+                if (spaceIdx <= 0) continue;
+                if (!int.TryParse(trimmed[..spaceIdx], out var pid)) continue;
+                var cmd = trimmed[(spaceIdx + 1)..];
+
+                var screenMatch = ScreenRegex().Match(cmd);
+                if (screenMatch.Success)
+                {
+                    var serverName = screenMatch.Groups[1].Value;
+                    if (!servers.ContainsKey(serverName))
+                        servers[serverName] = new ServerProcessInfo(null, null);
+                    servers[serverName] = servers[serverName] with { ScreenPid = pid };
+                    continue;
+                }
+
+                // Java process: look for -Dmineos.server=<name> as a token.
+                // ps space-separates args; a server name with spaces would be
+                // shell-quoted by our launcher, but we don't currently support
+                // such names so plain space-split is fine.
+                foreach (var arg in cmd.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var javaMatch = JavaRegex().Match(arg);
+                    if (javaMatch.Success)
+                    {
+                        var serverName = javaMatch.Groups[1].Value;
+                        if (!servers.ContainsKey(serverName))
+                            servers[serverName] = new ServerProcessInfo(null, null);
+                        servers[serverName] = servers[serverName] with { JavaPid = pid };
+                        break;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "ps-based process enumeration failed");
+        }
+        return servers;
     }
 
     public async Task StartScreenSessionAsync(

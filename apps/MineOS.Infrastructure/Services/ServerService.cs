@@ -84,14 +84,23 @@ public class ServerService : IServerService
     {
         foreach (var ver in preferredVersions)
         {
-            // Check common Adoptium/Temurin install paths
+            // Linux: Adoptium/Temurin and distro openjdk paths.
+            // macOS: Homebrew openjdk@N (both Apple Silicon and Intel prefixes)
+            // and the Adoptium pkg installer's JavaVirtualMachines layout.
             var paths = new[]
             {
+                // Linux
                 $"/usr/lib/jvm/temurin-{ver}-jdk-amd64/bin/java",
                 $"/usr/lib/jvm/temurin-{ver}-jdk-arm64/bin/java",
                 $"/usr/lib/jvm/temurin-{ver}-jdk/bin/java",
                 $"/usr/lib/jvm/java-{ver}-openjdk-amd64/bin/java",
                 $"/usr/lib/jvm/java-{ver}-openjdk/bin/java",
+                // macOS Homebrew
+                $"/opt/homebrew/opt/openjdk@{ver}/bin/java",
+                $"/usr/local/opt/openjdk@{ver}/bin/java",
+                // macOS pkg installer (Adoptium / Oracle)
+                $"/Library/Java/JavaVirtualMachines/temurin-{ver}.jdk/Contents/Home/bin/java",
+                $"/Library/Java/JavaVirtualMachines/jdk-{ver}.jdk/Contents/Home/bin/java",
             };
 
             foreach (var path in paths)
@@ -2060,6 +2069,18 @@ public class ServerService : IServerService
         var timeout = TimeSpan.FromSeconds(10);
         var started = DateTimeOffset.UtcNow;
 
+        // Brief settle so the echo'd "Launching <name>" line lands before we
+        // sample the baseline. The launcher writes that line via echo BEFORE
+        // exec'ing the server; we want to count any output past it as proof
+        // the server produced its own output.
+        try { await Task.Delay(300, cancellationToken); } catch { }
+        long startupBaselineBytes = 0;
+        if (File.Exists(startupLogPath))
+        {
+            try { startupBaselineBytes = new FileInfo(startupLogPath).Length; }
+            catch { }
+        }
+
         while (DateTimeOffset.UtcNow - started < timeout)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -2081,6 +2102,22 @@ public class ServerService : IServerService
                 if (logInfo.LastWriteTimeUtc >= startTime.UtcDateTime)
                 {
                     _logger.LogInformation("Detected log output for {ServerName} at {LogPath}", name, logPath);
+                    return;
+                }
+            }
+
+            // Fallback: the launcher tees stdout/stderr to startup.log. Any
+            // growth past the baseline (set before this loop) means the server
+            // itself emitted output — covers proxies that don't write
+            // logs/latest.log (BungeeCord/Waterfall) and platforms where the
+            // /proc-based process detection is unavailable (macOS dev).
+            if (File.Exists(startupLogPath))
+            {
+                var startupInfo = new FileInfo(startupLogPath);
+                if (startupInfo.Length > startupBaselineBytes)
+                {
+                    _logger.LogInformation("Detected startup activity for {ServerName} at {LogPath} (grew from {Baseline} to {Length} bytes)",
+                        name, startupLogPath, startupBaselineBytes, startupInfo.Length);
                     return;
                 }
             }
