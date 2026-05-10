@@ -21,11 +21,20 @@ public sealed class ProfileService : IProfileService
     private const string RestartFlagFile = ".mineos-restart-required";
     private const string PaperProjectUrl = "https://fill.papermc.io/v3/projects/paper";
     private const string VelocityProjectUrl = "https://fill.papermc.io/v3/projects/velocity";
+    private const string WaterfallProjectUrl = "https://fill.papermc.io/v3/projects/waterfall";
+    // BungeeCord lives on md_5's Jenkins (hub.spigotmc.org auto-redirects there).
+    // Each successful build publishes bootstrap/target/BungeeCord.jar; we expose
+    // the most recent N successful builds as profiles.
+    private const string BungeeCordJenkinsApi =
+        "https://hub.spigotmc.org/jenkins/job/BungeeCord/api/json?depth=1&tree=builds[number,result,timestamp,artifacts[relativePath,fileName]]";
+    private const string BungeeCordBuildBaseUrl = "https://hub.spigotmc.org/jenkins/job/BungeeCord";
     private const string MojangVersionManifestUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     private const int PaperVersionLimit = 20;
     private const int PaperSnapshotLimit = 10;
     private const int VelocityVersionLimit = 10;
     private const int VelocitySnapshotLimit = 10;
+    private const int WaterfallVersionLimit = 10;
+    private const int BungeeCordBuildLimit = 10;
     private const int VanillaSnapshotLimit = 30;
     private static readonly TimeSpan PaperCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly SemaphoreSlim PaperCacheLock = new(1, 1);
@@ -35,6 +44,14 @@ public sealed class ProfileService : IProfileService
     private static readonly SemaphoreSlim VelocityCacheLock = new(1, 1);
     private static DateTimeOffset? _velocityLastFetch;
     private static List<ProfileDto> _velocityCache = new();
+    private static readonly TimeSpan WaterfallCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly SemaphoreSlim WaterfallCacheLock = new(1, 1);
+    private static DateTimeOffset? _waterfallLastFetch;
+    private static List<ProfileDto> _waterfallCache = new();
+    private static readonly TimeSpan BungeeCordCacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly SemaphoreSlim BungeeCordCacheLock = new(1, 1);
+    private static DateTimeOffset? _bungeeCordLastFetch;
+    private static List<ProfileDto> _bungeeCordCache = new();
     private static readonly TimeSpan VanillaCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly SemaphoreSlim VanillaCacheLock = new(1, 1);
     private static DateTimeOffset? _vanillaLastFetch;
@@ -103,6 +120,8 @@ public sealed class ProfileService : IProfileService
         var vanillaProfiles = await GetVanillaProfilesAsync(cancellationToken);
         var paperProfiles = await GetPaperProfilesAsync(cancellationToken);
         var velocityProfiles = await GetVelocityProfilesAsync(cancellationToken);
+        var waterfallProfiles = await GetWaterfallProfilesAsync(cancellationToken);
+        var bungeeCordProfiles = await GetBungeeCordProfilesAsync(cancellationToken);
         var buildToolsProfiles = await DiscoverBuildToolsProfilesAsync(cancellationToken);
         var bedrockProfiles = await GetBedrockProfilesAsync(cancellationToken);
         var combined = new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase);
@@ -123,6 +142,16 @@ public sealed class ProfileService : IProfileService
         }
 
         foreach (var profile in velocityProfiles)
+        {
+            combined[profile.Id] = profile;
+        }
+
+        foreach (var profile in waterfallProfiles)
+        {
+            combined[profile.Id] = profile;
+        }
+
+        foreach (var profile in bungeeCordProfiles)
         {
             combined[profile.Id] = profile;
         }
@@ -1287,6 +1316,220 @@ public sealed class ProfileService : IProfileService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to fetch Velocity profiles");
+            return Array.Empty<ProfileDto>();
+        }
+    }
+
+    private async Task<IReadOnlyList<ProfileDto>> GetWaterfallProfilesAsync(CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (_waterfallLastFetch.HasValue &&
+            now - _waterfallLastFetch.Value < WaterfallCacheTtl &&
+            _waterfallCache.Count > 0)
+        {
+            return _waterfallCache;
+        }
+
+        await WaterfallCacheLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_waterfallLastFetch.HasValue &&
+                now - _waterfallLastFetch.Value < WaterfallCacheTtl &&
+                _waterfallCache.Count > 0)
+            {
+                return _waterfallCache;
+            }
+
+            var fetched = await FetchWaterfallProfilesAsync(cancellationToken);
+            if (fetched.Count > 0)
+            {
+                _waterfallCache = fetched.ToList();
+                _waterfallLastFetch = DateTimeOffset.UtcNow;
+            }
+            else if (_waterfallCache.Count == 0)
+            {
+                _waterfallLastFetch = DateTimeOffset.UtcNow;
+            }
+
+            return _waterfallCache;
+        }
+        finally
+        {
+            WaterfallCacheLock.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<ProfileDto>> FetchWaterfallProfilesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Waterfall is end-of-life upstream (PaperMC's last release was for MC 1.21).
+            // We still expose the published versions so users with existing setups can
+            // recreate them; new deployments should prefer Velocity.
+            var versions = await FetchV3VersionListAsync(WaterfallProjectUrl, cancellationToken);
+            if (versions.Count == 0)
+            {
+                return Array.Empty<ProfileDto>();
+            }
+
+            var recent = versions
+                .OrderByDescending(v => v.Parsed)
+                .Take(WaterfallVersionLimit);
+
+            var results = new List<ProfileDto>();
+            foreach (var version in recent)
+            {
+                try
+                {
+                    var build = await GetLatestV3BuildAsync(WaterfallProjectUrl, version.Raw, cancellationToken);
+                    if (build == null)
+                    {
+                        continue;
+                    }
+
+                    results.Add(new ProfileDto(
+                        $"waterfall-{version.Raw}",
+                        "waterfall",
+                        version.IsSnapshot ? "snapshot" : "release",
+                        version.Raw,
+                        build.Time,
+                        build.DownloadUrl,
+                        build.FileName,
+                        false,
+                        null));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to load Waterfall build for {Version}", version.Raw);
+                }
+            }
+
+            return results;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to fetch Waterfall profiles");
+            return Array.Empty<ProfileDto>();
+        }
+    }
+
+    private async Task<IReadOnlyList<ProfileDto>> GetBungeeCordProfilesAsync(CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (_bungeeCordLastFetch.HasValue &&
+            now - _bungeeCordLastFetch.Value < BungeeCordCacheTtl &&
+            _bungeeCordCache.Count > 0)
+        {
+            return _bungeeCordCache;
+        }
+
+        await BungeeCordCacheLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_bungeeCordLastFetch.HasValue &&
+                now - _bungeeCordLastFetch.Value < BungeeCordCacheTtl &&
+                _bungeeCordCache.Count > 0)
+            {
+                return _bungeeCordCache;
+            }
+
+            var fetched = await FetchBungeeCordProfilesAsync(cancellationToken);
+            if (fetched.Count > 0)
+            {
+                _bungeeCordCache = fetched.ToList();
+                _bungeeCordLastFetch = DateTimeOffset.UtcNow;
+            }
+            else if (_bungeeCordCache.Count == 0)
+            {
+                _bungeeCordLastFetch = DateTimeOffset.UtcNow;
+            }
+
+            return _bungeeCordCache;
+        }
+        finally
+        {
+            BungeeCordCacheLock.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<ProfileDto>> FetchBungeeCordProfilesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var json = await _httpClient.GetStringAsync(BungeeCordJenkinsApi, cancellationToken);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("builds", out var builds) ||
+                builds.ValueKind != JsonValueKind.Array)
+            {
+                return Array.Empty<ProfileDto>();
+            }
+
+            var results = new List<ProfileDto>();
+            foreach (var build in builds.EnumerateArray())
+            {
+                if (results.Count >= BungeeCordBuildLimit)
+                {
+                    break;
+                }
+
+                if (!build.TryGetProperty("result", out var resultElement) ||
+                    resultElement.GetString() != "SUCCESS" ||
+                    !build.TryGetProperty("number", out var numberElement) ||
+                    numberElement.ValueKind != JsonValueKind.Number)
+                {
+                    continue;
+                }
+
+                var buildNumber = numberElement.GetInt32();
+
+                // Find the BungeeCord.jar artifact (relativePath is bootstrap/target/BungeeCord.jar)
+                string? relativePath = null;
+                if (build.TryGetProperty("artifacts", out var artifacts) &&
+                    artifacts.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var artifact in artifacts.EnumerateArray())
+                    {
+                        if (artifact.TryGetProperty("fileName", out var fileNameEl) &&
+                            fileNameEl.GetString() == "BungeeCord.jar" &&
+                            artifact.TryGetProperty("relativePath", out var relPathEl))
+                        {
+                            relativePath = relPathEl.GetString();
+                            break;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(relativePath))
+                {
+                    continue;
+                }
+
+                var time = build.TryGetProperty("timestamp", out var ts) && ts.ValueKind == JsonValueKind.Number
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(ts.GetInt64()).ToString("O")
+                    : DateTimeOffset.UtcNow.ToString("O");
+                var version = $"build-{buildNumber}";
+                var downloadUrl = $"{BungeeCordBuildBaseUrl}/{buildNumber}/artifact/{relativePath}";
+
+                results.Add(new ProfileDto(
+                    $"bungeecord-{version}",
+                    "bungeecord",
+                    "release",
+                    version,
+                    time,
+                    downloadUrl,
+                    // Local filename includes the build number so multiple BungeeCord
+                    // builds can coexist on disk and the proxy-version chip in the UI
+                    // can disambiguate which build is installed.
+                    $"bungeecord-{version}.jar",
+                    false,
+                    null));
+            }
+
+            return results;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to fetch BungeeCord profiles");
             return Array.Empty<ProfileDto>();
         }
     }

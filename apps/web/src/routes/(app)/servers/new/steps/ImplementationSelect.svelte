@@ -4,7 +4,7 @@
 
 	export type PluginImpl = 'paper' | 'spigot';
 	export type ModLoader = 'forge' | 'neoforge' | 'fabric' | 'quilt';
-	export type ProxyImpl = 'velocity';
+	export type ProxyImpl = 'velocity' | 'bungeecord' | 'waterfall';
 	export type Implementation = PluginImpl | ModLoader | ProxyImpl;
 
 	interface Props {
@@ -48,6 +48,24 @@
 			iconImage: '',
 			color: '#06b6d4',
 			badge: 'Recommended'
+		},
+		{
+			id: 'bungeecord' as const,
+			name: 'BungeeCord',
+			description:
+				'The original Minecraft proxy by md_5. Stable and widely compatible with older plugins.',
+			icon: '🔀',
+			iconImage: '',
+			color: '#fbbf24'
+		},
+		{
+			id: 'waterfall' as const,
+			name: 'Waterfall',
+			description:
+				"PaperMC's BungeeCord fork. End-of-life upstream — prefer Velocity for new setups.",
+			icon: '🌊',
+			iconImage: '',
+			color: '#94a3b8'
 		}
 	];
 

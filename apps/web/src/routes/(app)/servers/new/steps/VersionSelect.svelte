@@ -9,6 +9,8 @@
 	import QuiltVersions from '../version-pickers/QuiltVersions.svelte';
 	import BedrockVersions from '../version-pickers/BedrockVersions.svelte';
 	import VelocityVersions from '../version-pickers/VelocityVersions.svelte';
+	import BungeeCordVersions from '../version-pickers/BungeeCordVersions.svelte';
+	import WaterfallVersions from '../version-pickers/WaterfallVersions.svelte';
 	import TemplateSelect from '../version-pickers/TemplateSelect.svelte';
 
 	interface VersionSelection {
@@ -42,6 +44,8 @@
 		quilt: 'Quilt',
 		bedrock: 'Bedrock',
 		velocity: 'Velocity',
+		bungeecord: 'BungeeCord',
+		waterfall: 'Waterfall',
 		template: 'Template'
 	};
 </script>
@@ -90,6 +94,18 @@
 		/>
 	{:else if implementation === 'velocity'}
 		<VelocityVersions
+			{profiles}
+			onselect={(profile) => onselect({ profileId: profile.id, minecraftVersion: profile.version })}
+			onready={onready}
+		/>
+	{:else if implementation === 'bungeecord'}
+		<BungeeCordVersions
+			{profiles}
+			onselect={(profile) => onselect({ profileId: profile.id, minecraftVersion: profile.version })}
+			onready={onready}
+		/>
+	{:else if implementation === 'waterfall'}
+		<WaterfallVersions
 			{profiles}
 			onselect={(profile) => onselect({ profileId: profile.id, minecraftVersion: profile.version })}
 			onready={onready}
