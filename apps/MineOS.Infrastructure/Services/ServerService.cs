@@ -2018,13 +2018,29 @@ public class ServerService : IServerService
 
             using var process = new Process { StartInfo = startInfo };
             process.Start();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
             await process.WaitForExitAsync(cancellationToken);
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
 
             if (process.ExitCode != 0)
             {
-                var error = await process.StandardError.ReadToEndAsync(cancellationToken);
-                _logger.LogWarning("{FriendlyName} check failed: exitCode={ExitCode} error={Error}", friendlyName, process.ExitCode, error);
-                throw new InvalidOperationException($"{friendlyName} check failed: {error}");
+                // Apple's bundled /usr/bin/screen (4.00.03 from 2006) prints a
+                // valid "Screen version ..." banner on stdout but exits with
+                // code 1 — so exit code alone is not a reliable signal. Treat
+                // recognisable version output as proof the binary is callable.
+                var combined = (stdout + " " + stderr).ToLowerInvariant();
+                if (combined.Contains("version") || combined.Contains(executable.ToLowerInvariant()))
+                {
+                    _logger.LogInformation(
+                        "{FriendlyName} returned non-zero exit ({ExitCode}) but produced version output; accepting.",
+                        friendlyName, process.ExitCode);
+                    return;
+                }
+                _logger.LogWarning("{FriendlyName} check failed: exitCode={ExitCode} stderr={Stderr} stdout={Stdout}",
+                    friendlyName, process.ExitCode, stderr, stdout);
+                throw new InvalidOperationException($"{friendlyName} check failed: {(string.IsNullOrWhiteSpace(stderr) ? stdout : stderr)}");
             }
         }
         catch (System.ComponentModel.Win32Exception ex)
