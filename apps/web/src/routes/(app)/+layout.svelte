@@ -5,6 +5,7 @@
 	import TopBar from '$lib/components/TopBar.svelte';
 	import FeedbackButton from '$lib/components/FeedbackButton.svelte';
 	import MinecraftSheepPet from '$lib/components/MinecraftSheepPet.svelte';
+	import UpdateBanner from '$lib/components/UpdateBanner.svelte';
 	import { sheepEnabled, theme } from '$lib/stores/uiPreferences';
 
 	let { data, children }: { data: LayoutData; children: any } = $props();
@@ -153,6 +154,7 @@
 
 	<div class="main-wrapper">
 		<TopBar user={data.user} servers={data.servers} profiles={data.profiles} onToggleSidebar={toggleSidebar} />
+		<UpdateBanner />
 		<main class="main-content">
 			{@render children()}
 		</main>

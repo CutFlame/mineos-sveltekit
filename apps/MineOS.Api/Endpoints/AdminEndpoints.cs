@@ -27,6 +27,15 @@ public static class AdminEndpoints
                 })
             .WithMetadata(new SkipApiKeyAttribute());
 
+        admin.MapGet("/version",
+                async (IVersionService versionService, CancellationToken cancellationToken) =>
+                {
+                    var versionInfo = await versionService.GetVersionInfoAsync(cancellationToken);
+                    return Results.Ok(versionInfo);
+                })
+            .WithName("GetVersionInfo")
+            .WithSummary("Get the current MineOS version and check for available updates");
+
         return api;
     }
 }

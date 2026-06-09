@@ -65,6 +65,16 @@ export type MineOSMeta = {
 	version: string;
 };
 
+export interface VersionInfo {
+	currentVersion: string;
+	latestVersion: string | null;
+	channel: string;
+	updateAvailable: boolean;
+	releaseName: string | null;
+	releaseUrl: string | null;
+	publishedAt: string | null;
+}
+
 // Server management types
 export type ServerDetail = {
 	name: string;

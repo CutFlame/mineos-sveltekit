@@ -5,6 +5,7 @@ import type {
 	Profile,
 	ArchiveEntry,
 	MineOSMeta,
+	VersionInfo,
 	CurseForgeSearchResult,
 	CurseForgeMod
 } from './types';
@@ -89,6 +90,10 @@ export function getHostMetrics(fetcher: Fetcher) {
 
 export function getMeta(fetcher: Fetcher) {
 	return apiFetch<MineOSMeta>(fetcher, '/api/meta');
+}
+
+export function getVersionInfo(fetcher: Fetcher) {
+	return apiFetch<VersionInfo>(fetcher, '/api/admin/version');
 }
 
 export function getHostServers(fetcher: Fetcher) {

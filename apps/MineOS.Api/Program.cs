@@ -202,6 +202,11 @@ builder.Services.AddHttpClient<IModrinthService, ModrinthService>(client =>
     client.DefaultRequestHeaders.UserAgent.ParseAdd("MineOS/1.0");
 });
 builder.Services.AddHttpClient<CurseForgeClient>();
+builder.Services.AddHttpClient<GitHubReleasesClient>(client =>
+{
+    client.BaseAddress = new Uri("https://api.github.com/");
+});
+builder.Services.AddScoped<IVersionService, VersionService>();
 builder.Services.AddScoped<ApiKeySeeder>();
 builder.Services.AddScoped<UserSeeder>();
 builder.Services.AddScoped<ISettingsService, SettingsService>();

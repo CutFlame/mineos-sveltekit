@@ -19,6 +19,7 @@ public sealed class SettingsService : ISettingsService
         public const string DiscordWebhookUrl = "Discord:WebhookUrl";
         public const string LogLevel = "MineOS:LogLevel";
         public const string TelemetryKey = "MineOS:TelemetryKey";
+        public const string UpdateChannel = "MineOS:UpdateChannel";
     }
 
     // Metadata for known settings
@@ -63,6 +64,12 @@ public sealed class SettingsService : ISettingsService
             false, "Logging__LogLevel__Default",
             "select", "Advanced", "Log Level",
             Options: "[\"Verbose\",\"Debug\",\"Information\",\"Warning\",\"Error\"]"),
+
+        [Keys.UpdateChannel] = new(
+            "Which release train to check for updates. Stable only considers full releases; Preview also includes pre-releases for early access to new features.",
+            false, null,
+            "select", "General", "Update Channel",
+            Options: "[\"Stable\",\"Preview\"]"),
     };
 
     private readonly AppDbContext _db;
