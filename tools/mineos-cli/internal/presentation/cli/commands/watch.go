@@ -43,6 +43,7 @@ type updateStatus struct {
 
 func NewWatchCommand(loadConfig *usecases.LoadConfigUseCase) *cobra.Command {
 	var interval int
+	var once bool
 
 	cmd := &cobra.Command{
 		Use:   "watch",
@@ -57,8 +58,13 @@ channel (Stable/Preview) to the host .env, runs the Docker stack update
 (pull + graceful recreate), and writes update-status.json back so the API can
 report progress.
 
-Run this as a foreground host process (e.g. under systemd/launchd). Press
-Ctrl+C to stop.`,
+With --once it processes a single pending request and exits; this is the mode
+used by the path-triggered system service (systemd .path / launchd WatchPaths),
+which launches the watcher only when the marker appears. If no request is
+pending, --once is a clean no-op.
+
+Without --once it runs as a foreground host process that keeps polling
+(e.g. for manual use or under a non-systemd supervisor). Press Ctrl+C to stop.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 
@@ -71,6 +77,16 @@ Ctrl+C to stop.`,
 				return err
 			}
 			dataDir := resolveDataDir(cfg, resolveEnvPath(cfg.EnvPath))
+
+			if once {
+				requestPath := filepath.Join(dataDir, updateRequestFile)
+				if _, statErr := os.Stat(requestPath); statErr != nil {
+					// No pending request: clean no-op (the path trigger fires on
+					// any change in the data dir, including our own writes).
+					return nil
+				}
+				return processUpdateRequest(cmd.Context(), loadConfig, dataDir, out)
+			}
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -108,6 +124,7 @@ Ctrl+C to stop.`,
 	}
 
 	cmd.Flags().IntVar(&interval, "interval", 5, "Poll interval in seconds")
+	cmd.Flags().BoolVar(&once, "once", false, "Process a single pending request and exit (used by the path-triggered service)")
 
 	return cmd
 }

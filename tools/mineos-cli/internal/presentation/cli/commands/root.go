@@ -86,6 +86,7 @@ func NewRootCommand(deps RootDeps) *cobra.Command {
 	cmd.AddCommand(NewDownCommand(deps.LoadConfig))
 	cmd.AddCommand(NewStackCommand(deps.LoadConfig))
 	cmd.AddCommand(NewWatchCommand(deps.LoadConfig))
+	cmd.AddCommand(NewServiceCommand(deps.LoadConfig))
 	cmd.AddCommand(NewTuiCommand(deps.LoadConfig, deps.Version))
 	cmd.AddCommand(NewServersCommand(deps.LoadConfig))
 	cmd.AddCommand(NewStatusCommand(deps.LoadConfig))

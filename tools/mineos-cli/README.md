@@ -93,6 +93,7 @@ mineos
 | `mineos stack ps` | Show container status |
 | `mineos stack logs` | View Docker logs |
 | `mineos stack update` | Pull and recreate services |
+| `mineos service install` | Install the update watcher as a system service |
 
 Shortcuts (same as `stack`):
 - `mineos start` / `mineos stop` / `mineos restart`

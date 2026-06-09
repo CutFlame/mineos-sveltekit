@@ -7,6 +7,7 @@ BUILD=false
 BUNDLE_URL=""
 CLI_URL=""
 INSTALL_CLI=true
+INSTALL_WATCH_SERVICE=true
 VERSION=""
 PREVIEW=false
 FORWARD_ARGS=()
@@ -32,6 +33,7 @@ Options:
   --bundle-url <u>  Override bundle download URL
   --cli-url <u>     Override mineos-cli download URL
   --no-cli          Skip mineos-cli download
+  --no-watch-service  Skip installing the update watcher service
   -h, --help        Show this help
 EOF
 }
@@ -240,6 +242,29 @@ run_cli_installer() {
     "$cli" install "$@" < /dev/tty
 }
 
+install_watch_service() {
+    if [ "$INSTALL_CLI" != true ] || [ "$INSTALL_WATCH_SERVICE" != true ]; then
+        return 0
+    fi
+
+    local cli="./mineos"
+    if [ ! -x "$cli" ]; then
+        if command_exists mineos; then
+            cli="mineos"
+        else
+            echo "[WARN] mineos-cli not found; skipping watch service install."
+            return 0
+        fi
+    fi
+
+    echo "[INFO] Installing the MineOS update watcher service..."
+    # Best-effort: the CLI degrades gracefully when not root (it prints the
+    # sudo commands instead of failing), so a non-zero exit must not abort.
+    if ! "$cli" service install < /dev/tty; then
+        echo "[WARN] Watch service install did not complete; you can run 'mineos service install' later."
+    fi
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --build) BUILD=true ;;
@@ -251,6 +276,7 @@ while [ $# -gt 0 ]; do
         --bundle-url) BUNDLE_URL="${2:-}"; shift ;;
         --cli-url) CLI_URL="${2:-}"; shift ;;
         --no-cli) INSTALL_CLI=false ;;
+        --no-watch-service) INSTALL_WATCH_SERVICE=false ;;
         -h|--help) usage; exit 0 ;;
         *) FORWARD_ARGS+=("$1") ;;
     esac
@@ -282,6 +308,7 @@ if [ "$BUILD" = true ]; then
     tmp_dir=$(mktemp -d)
     install_cli
     run_cli_installer --build ${FORWARD_ARGS[@]+"${FORWARD_ARGS[@]}"}
+    install_watch_service
     exit 0
 fi
 
@@ -330,3 +357,4 @@ tar -xzf "$bundle_path" -C "$INSTALL_DIR"
 cd "$INSTALL_DIR"
 install_cli
 run_cli_installer ${FORWARD_ARGS[@]+"${FORWARD_ARGS[@]}"}
+install_watch_service
