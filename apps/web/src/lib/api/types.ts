@@ -75,6 +75,16 @@ export interface VersionInfo {
 	publishedAt: string | null;
 }
 
+export interface UpdateStatus {
+	state: string;
+	channel: string | null;
+	message: string | null;
+	requestedAt: string | null;
+	startedAt: string | null;
+	finishedAt: string | null;
+	error: string | null;
+}
+
 // Server management types
 export type ServerDetail = {
 	name: string;

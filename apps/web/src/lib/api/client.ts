@@ -6,6 +6,7 @@ import type {
 	ArchiveEntry,
 	MineOSMeta,
 	VersionInfo,
+	UpdateStatus,
 	CurseForgeSearchResult,
 	CurseForgeMod
 } from './types';
@@ -94,6 +95,14 @@ export function getMeta(fetcher: Fetcher) {
 
 export function getVersionInfo(fetcher: Fetcher) {
 	return apiFetch<VersionInfo>(fetcher, '/api/admin/version');
+}
+
+export function getUpdateStatus(fetcher: Fetcher) {
+	return apiFetch<UpdateStatus>(fetcher, '/api/admin/update/status');
+}
+
+export function requestUpdate(fetcher: Fetcher) {
+	return apiPost<UpdateStatus>(fetcher, '/api/admin/update');
 }
 
 export function getHostServers(fetcher: Fetcher) {

@@ -36,6 +36,32 @@ public static class AdminEndpoints
             .WithName("GetVersionInfo")
             .WithSummary("Get the current MineOS version and check for available updates");
 
+        admin.MapPost("/update",
+                async (IUpdateService updateService, HttpContext context, CancellationToken cancellationToken) =>
+                {
+                    var requestedBy = context.User.Identity?.Name ?? "admin";
+                    try
+                    {
+                        var status = await updateService.RequestUpdateAsync(requestedBy, cancellationToken);
+                        return Results.Accepted(value: status);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        return Results.Conflict(new { error = ex.Message });
+                    }
+                })
+            .WithName("RequestUpdate")
+            .WithSummary("Request a MineOS self-update via the host-side update watcher");
+
+        admin.MapGet("/update/status",
+                async (IUpdateService updateService, CancellationToken cancellationToken) =>
+                {
+                    var status = await updateService.GetStatusAsync(cancellationToken);
+                    return Results.Ok(status);
+                })
+            .WithName("GetUpdateStatus")
+            .WithSummary("Get the current MineOS self-update status");
+
         return api;
     }
 }

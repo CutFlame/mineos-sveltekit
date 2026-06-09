@@ -207,6 +207,7 @@ builder.Services.AddHttpClient<GitHubReleasesClient>(client =>
     client.BaseAddress = new Uri("https://api.github.com/");
 });
 builder.Services.AddScoped<IVersionService, VersionService>();
+builder.Services.AddScoped<IUpdateService, UpdateService>();
 builder.Services.AddScoped<ApiKeySeeder>();
 builder.Services.AddScoped<UserSeeder>();
 builder.Services.AddScoped<ISettingsService, SettingsService>();
